@@ -2,6 +2,12 @@
 
 <!-- TODO(a.garipov): Reformat in accordance with the KeepAChangelog spec. -->
 
+## Unreleased: API changes
+
+- The new HTTP API `GET /control/querylog/export` that streams the query log
+  as a CSV file, optionally filtered by client, domain keyword, and time
+  range.
+
 ## v1.0.1: API changes
 
 - The new HTTP APIs `PUT /control/safebrowsing` and `PUT /control/parental`.

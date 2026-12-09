@@ -29,6 +29,14 @@ See also the [v1.0.3 GitHub milestone][ms-v1.0.3].
 NOTE: Add new changes BELOW THIS COMMENT.
 -->
 
+### Added
+
+- The new HTTP API `GET /control/querylog/export` that streams the query log
+  as a CSV file with the time, client, requested domain, query type, answer,
+  and blocked status of each record.  The exported records can be filtered by
+  client, domain keyword, and time range.  The export is streamed and uses a
+  constant amount of memory regardless of the number of exported records.
+
 ### Fixed
 
 - DHCP static lease hostnames with multiple labels or uppercase letters being rejected by the new web interface, and a case-only hostname change being reported as a duplicate ([#8786]).

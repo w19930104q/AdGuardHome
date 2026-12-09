@@ -254,6 +254,56 @@
       'responses':
         '200':
           'description': 'OK.'
+  '/querylog/export':
+    'get':
+      'tags':
+      - 'log'
+      'operationId': 'queryLogExport'
+      'summary': >
+        Export the DNS server query log as a CSV file.  The response is
+        streamed, so exporting a large number of records does not require
+        additional memory on the server.  The exported data is a consistent
+        snapshot of the query log at the moment of the request: records added
+        afterwards are not included.  The CSV file is encoded in UTF-8 with a
+        byte order mark and uses CRLF line breaks, so it can be opened by
+        common spreadsheet software.  The columns are: Time, Client, Domain,
+        Type, Answer, Blocked.
+      'parameters':
+      - 'name': 'client'
+        'in': 'query'
+        'description': >
+          Filter by the client's IP address, ID, or name.  The match is
+          case-insensitive and matches substrings.
+        'schema':
+          'type': 'string'
+      - 'name': 'domain'
+        'in': 'query'
+        'description': >
+          Filter by a keyword in the requested domain name.  The match is
+          case-insensitive and matches substrings.  Internationalized domain
+          names are matched both in Unicode and punycode forms.
+        'schema':
+          'type': 'string'
+      - 'name': 'newer_than'
+        'in': 'query'
+        'description': 'Only export records newer than this RFC 3339 timestamp.'
+        'schema':
+          'type': 'string'
+      - 'name': 'older_than'
+        'in': 'query'
+        'description': 'Only export records older than this RFC 3339 timestamp.'
+        'schema':
+          'type': 'string'
+      'responses':
+        '200':
+          'description': 'OK.'
+          'content':
+            'text/csv':
+              'schema':
+                'type': 'string'
+                'format': 'binary'
+        '400':
+          'description': 'Invalid export parameters.'
   '/querylog/config':
     'get':
       'tags':
