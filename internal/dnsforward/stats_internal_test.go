@@ -1,11 +1,13 @@
 package dnsforward
 
 import (
+	"context"
 	"net/netip"
 	"testing"
 	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/aghnet"
+	"github.com/AdguardTeam/AdGuardHome/internal/configmgr"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
 	"github.com/AdguardTeam/AdGuardHome/internal/querylog"
 	"github.com/AdguardTeam/AdGuardHome/internal/stats"
@@ -36,6 +38,11 @@ func (l *testQueryLog) ShouldLog(string, uint16, uint16, []string) bool {
 	return true
 }
 
+// ApplyConfig implements the [querylog.QueryLog] interface for *testQueryLog.
+func (l *testQueryLog) ApplyConfig(_ context.Context, _ *configmgr.QueryLogConfig) error {
+	return nil
+}
+
 // testStats is a simple [stats.Interface] implementation for tests.
 type testStats struct {
 	// Stats is embedded here simply to make testStats a [stats.Interface]
@@ -57,6 +64,11 @@ func (l *testStats) Update(e *stats.Entry) {
 // ShouldCount implements the [stats.Interface] interface for *testStats.
 func (l *testStats) ShouldCount(string, uint16, uint16, []string) bool {
 	return true
+}
+
+// ApplyConfig implements the [stats.Interface] interface for *testStats.
+func (l *testStats) ApplyConfig(_ context.Context, _ *configmgr.StatsConfig) error {
+	return nil
 }
 
 func TestServer_ProcessQueryLogsAndStats(t *testing.T) {

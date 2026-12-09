@@ -33,6 +33,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering/hashprefix"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering/safesearch"
+	"github.com/AdguardTeam/AdGuardHome/internal/home/confighistory"
 	"github.com/AdguardTeam/AdGuardHome/internal/permcheck"
 	"github.com/AdguardTeam/AdGuardHome/internal/querylog"
 	"github.com/AdguardTeam/AdGuardHome/internal/stats"
@@ -857,8 +858,6 @@ func run(
 	err = setupBindOpts(opts)
 	fatalOnError(ctx, baseLogger, err)
 
-	upd, isCustomURL := initUpdate(ctx, baseLogger, opts, hc, tlsMgr, isFirstRun, workDir, confPath)
-
 	dataDirPath := filepath.Join(workDir, dataDir)
 	err = os.MkdirAll(dataDirPath, aghos.DefaultPermDir)
 	fatalOnError(
@@ -866,6 +865,15 @@ func run(
 		baseLogger,
 		errors.Annotate(err, "creating dns data dir at %q: %w", dataDirPath),
 	)
+
+	configHistoryStore, err = confighistory.New(&confighistory.Config{
+		DataDir:    dataDirPath,
+		Retention:  timeutil.Day * time.Duration(config.ConfigHistory.RetentionDays),
+		MaxEntries: int(config.ConfigHistory.MaxEntries),
+	})
+	fatalOnError(ctx, baseLogger, err)
+
+	upd, isCustomURL := initUpdate(ctx, baseLogger, opts, hc, tlsMgr, isFirstRun, workDir, confPath)
 
 	auth, err := initUsers(ctx, baseLogger, workDir, opts.glinetMode, glTokenFileRoot)
 	fatalOnError(ctx, baseLogger, err)
@@ -1026,7 +1034,7 @@ func initUpdate(
 
 	if !isFirstRun {
 		// Save the updated config.
-		err = config.write(ctx, baseLogger, nil, nil, workDir, confPath)
+		err = config.writeConfigFile(ctx, baseLogger, nil, nil, workDir, confPath)
 		fatalOnError(ctx, baseLogger, err)
 
 		if config.HTTPConfig.Pprof.Enabled {

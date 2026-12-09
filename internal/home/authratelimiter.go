@@ -20,6 +20,9 @@ type loginRateLimiter interface {
 
 	// remove stops tracking and blocking of the specified user.
 	remove(usrID string)
+
+	// setConfig replaces blocking duration and maximum allowed attempts.
+	setConfig(blockDur time.Duration, maxAttempts uint)
 }
 
 // emptyRateLimiter is the [loginRateLimiter] interface implementation that does
@@ -40,6 +43,9 @@ func (rl emptyRateLimiter) inc(_ string) {}
 
 // remove implements the [loginRateLimiter] interface for emptyRateLimiter.
 func (rl emptyRateLimiter) remove(_ string) {}
+
+// setConfig implements the [loginRateLimiter] interface for emptyRateLimiter.
+func (rl emptyRateLimiter) setConfig(_ time.Duration, _ uint) {}
 
 // failedAuth is an entry of authRateLimiter's cache.
 type failedAuth struct {
@@ -141,4 +147,14 @@ func (ab *authRateLimiter) remove(usrID string) {
 	defer ab.failedAuthsLock.Unlock()
 
 	delete(ab.failedAuths, usrID)
+}
+
+// setConfig implements the [loginRateLimiter] interface for *authRateLimiter.
+func (ab *authRateLimiter) setConfig(blockDur time.Duration, maxAttempts uint) {
+	ab.failedAuthsLock.Lock()
+	defer ab.failedAuthsLock.Unlock()
+
+	ab.blockDur = blockDur
+	ab.maxAttempts = maxAttempts
+	ab.failedAuths = make(map[string]failedAuth)
 }

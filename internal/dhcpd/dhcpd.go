@@ -58,6 +58,7 @@ const (
 type Interface interface {
 	Start(ctx context.Context) (err error)
 	Stop() (err error)
+	Reconfigure(ctx context.Context, conf *ServerConfig) (err error)
 
 	// Enabled returns true if the DHCP server is running.
 	//
@@ -274,6 +275,53 @@ func (s *server) Start(ctx context.Context) (err error) {
 	err = s.srv6.Start(ctx)
 	if err != nil {
 		return err
+	}
+
+	return nil
+}
+
+// Reconfigure replaces the DHCP server configuration.  It preserves the lease
+// database by loading it after the new server objects are created.
+func (s *server) Reconfigure(ctx context.Context, conf *ServerConfig) (err error) {
+	err = s.dbStore()
+	if err != nil {
+		return fmt.Errorf("storing dhcp leases: %w", err)
+	}
+
+	err = s.Stop()
+	if err != nil {
+		return fmt.Errorf("stopping dhcp server: %w", err)
+	}
+
+	oldConf := s.conf
+	s.conf = &ServerConfig{
+		Logger:             oldConf.Logger,
+		CommandConstructor: conf.CommandConstructor,
+		ConfModifier:       conf.ConfModifier,
+		HTTPReg:            oldConf.HTTPReg,
+		Enabled:            conf.Enabled,
+		InterfaceName:      conf.InterfaceName,
+		LocalDomainName:    conf.LocalDomainName,
+		dbFilePath:         oldConf.dbFilePath,
+		Conf4:              conf.Conf4,
+		Conf6:              conf.Conf6,
+	}
+
+	_, _, err = s.setServers(ctx, conf)
+	if err != nil {
+		return fmt.Errorf("creating dhcp servers: %w", err)
+	}
+
+	err = s.dbLoad()
+	if err != nil {
+		return fmt.Errorf("loading dhcp leases: %w", err)
+	}
+
+	if s.conf.Enabled {
+		err = s.Start(ctx)
+		if err != nil {
+			return fmt.Errorf("starting dhcp server: %w", err)
+		}
 	}
 
 	return nil

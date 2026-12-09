@@ -97,6 +97,9 @@ type Interface interface {
 	// not be nil.
 	WriteDiskConfig(dc *configmgr.StatsConfig)
 
+	// ApplyConfig applies the on-disk statistics configuration.
+	ApplyConfig(ctx context.Context, dc *configmgr.StatsConfig) (err error)
+
 	// ShouldCount returns true if request for the host should be counted.
 	ShouldCount(host string, qType, qClass uint16, ids []string) bool
 }
@@ -307,6 +310,30 @@ func (s *StatsCtx) WriteDiskConfig(dc *configmgr.StatsConfig) {
 	dc.Ignored = s.ignored.Values()
 	dc.IgnoredEnabled = s.ignored.IsEnabled()
 	dc.Interval = timeutil.Duration(s.limit)
+}
+
+// ApplyConfig applies the on-disk statistics configuration without reopening
+// the statistics database.
+func (s *StatsCtx) ApplyConfig(ctx context.Context, dc *configmgr.StatsConfig) (err error) {
+	engine, err := aghnet.NewIgnoreEngine(dc.Ignored, dc.IgnoredEnabled)
+	if err != nil {
+		return fmt.Errorf("statistics ignored list: %w", err)
+	}
+
+	limit := time.Duration(dc.Interval)
+	err = validateIvl(limit)
+	if err != nil {
+		return fmt.Errorf("unsupported statistics interval: %w", err)
+	}
+
+	s.confMu.Lock()
+	defer s.confMu.Unlock()
+
+	s.ignored = engine
+	s.limit = limit
+	s.enabled = dc.Enabled
+
+	return nil
 }
 
 // TopClientsIP implements the [Interface] interface for *StatsCtx.

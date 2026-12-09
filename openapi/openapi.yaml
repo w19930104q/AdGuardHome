@@ -1270,6 +1270,46 @@
       'tags':
       - 'mobileconfig'
       - 'global'
+  '/config_history':
+    'get':
+      'tags':
+      - 'global'
+      'operationId': 'getConfigHistory'
+      'summary': 'Get configuration change history'
+      'responses':
+        '200':
+          'description': 'OK.'
+          'content':
+            'application/json':
+              'schema':
+                'type': 'array'
+                'items':
+                  '$ref': '#/components/schemas/ConfigHistoryEntry'
+        '500':
+          'description': 'Server configuration error.'
+  '/config_history/rollback':
+    'post':
+      'tags':
+      - 'global'
+      'operationId': 'rollbackConfigHistory'
+      'summary': 'Roll back to a stored configuration snapshot'
+      'requestBody':
+        'content':
+          'application/json':
+            'schema':
+              '$ref': '#/components/schemas/ConfigHistoryRollbackRequest'
+        'required': true
+      'responses':
+        '200':
+          'description': 'The history entry created by the rollback.'
+          'content':
+            'application/json':
+              'schema':
+                '$ref': '#/components/schemas/ConfigHistoryEntry'
+        '400':
+          'description': 'Invalid request.'
+        '500':
+          'description': 'Server configuration error.'
 
 'components':
   'requestBodies':
@@ -1305,6 +1345,31 @@
             '$ref': '#/components/schemas/RewriteUpdate'
       'required': true
   'schemas':
+    'ConfigHistoryEntry':
+      'type': 'object'
+      'required':
+      - 'id'
+      - 'time'
+      - 'operation'
+      'properties':
+        'id':
+          'type': 'string'
+        'time':
+          'type': 'number'
+          'format': 'double'
+          'description': 'Snapshot creation time in milliseconds in the Unix epoch.'
+        'operation':
+          'type': 'string'
+          'enum':
+          - 'save'
+          - 'rollback'
+    'ConfigHistoryRollbackRequest':
+      'type': 'object'
+      'required':
+      - 'id'
+      'properties':
+        'id':
+          'type': 'string'
     'SafeBrowsingConfig':
       'type': 'object'
       'required':

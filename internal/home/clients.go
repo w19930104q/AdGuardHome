@@ -167,6 +167,86 @@ func (clients *clientsContainer) Start(ctx context.Context) (err error) {
 	return clients.storage.Start(ctx)
 }
 
+// ApplyConfig replaces persistent client configuration and restarts the
+// client storage.  It must be called before reconfiguring the DNS server,
+// which receives the resulting storage through its new server configuration.
+func (clients *clientsContainer) ApplyConfig(
+	ctx context.Context,
+	conf *configmgr.ClientsConfig,
+	dhcpServer client.DHCP,
+	etcHosts *aghnet.HostsContainer,
+	arpDB arpdb.Interface,
+	filteringConf *filtering.Config,
+	sigHdlr *signalHandler,
+) (err error) {
+	clients.lock.Lock()
+	defer clients.lock.Unlock()
+
+	confClients := make([]*client.Persistent, 0, len(conf.Persistent))
+	for i, o := range conf.Persistent {
+		if o == nil {
+			return fmt.Errorf("init persistent client at index %d: %w", i, errors.ErrNoValue)
+		}
+
+		var p *client.Persistent
+		p, err = newPersistentClient(
+			ctx,
+			o,
+			clients.baseLogger,
+			filteringConf.SafeSearchCacheSize,
+			time.Minute*time.Duration(filteringConf.CacheTime),
+		)
+		if err != nil {
+			return fmt.Errorf("init persistent client at index %d: %w", i, err)
+		}
+
+		confClients = append(confClients, p)
+	}
+
+	var hosts client.HostsContainer
+	if conf.Sources.HostsFile && etcHosts != nil {
+		hosts = etcHosts
+	}
+
+	newStorage, err := client.NewStorage(ctx, &client.StorageConfig{
+		BaseLogger:             clients.baseLogger,
+		Logger:                 clients.logger,
+		Clock:                  timeutil.SystemClock{},
+		InitialClients:         confClients,
+		DHCP:                   dhcpServer,
+		EtcHosts:               hosts,
+		ARPDB:                  arpDB,
+		ARPClientsUpdatePeriod: arpClientsUpdatePeriod,
+		RuntimeSourceDHCP:      conf.Sources.DHCP,
+	})
+	if err != nil {
+		return fmt.Errorf("init client storage: %w", err)
+	}
+
+	oldStorage := clients.storage
+	if oldStorage != nil {
+		err = oldStorage.Shutdown(ctx)
+		if err != nil {
+			return fmt.Errorf("closing old client storage: %w", err)
+		}
+	}
+
+	clients.storage = newStorage
+	clients.clientChecker = nil
+	if sigHdlr != nil {
+		sigHdlr.addClientStorage(newStorage)
+	}
+
+	err = newStorage.Start(ctx)
+	if err != nil {
+		return fmt.Errorf("starting client storage: %w", err)
+	}
+
+	filteringConf.ApplyClientFiltering = newStorage.ApplyClientFiltering
+
+	return nil
+}
+
 // newPersistentClient returns an initialized persistent client if there are no
 // errors.  baseLogger must not be nil, conf must be valid.
 func newPersistentClient(

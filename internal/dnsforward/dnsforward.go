@@ -866,6 +866,15 @@ func (s *Server) IsRunning() bool {
 	return s.isRunning
 }
 
+// SetDHCPServer replaces the DHCP server used for resolving local DHCP
+// client names and addresses.
+func (s *Server) SetDHCPServer(dhcpServer DHCP) {
+	s.serverLock.Lock()
+	defer s.serverLock.Unlock()
+
+	s.dhcpServer = dhcpServer
+}
+
 // srvClosedErr is returned when the method can't complete without inaccessible
 // data from the closing server.
 const srvClosedErr errors.Error = "server is closed"

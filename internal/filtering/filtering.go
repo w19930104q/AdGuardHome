@@ -355,6 +355,57 @@ func (d *DNSFilter) WriteDiskConfig(c *Config) {
 	c.UserRules = slices.Clone(d.conf.UserRules)
 }
 
+// ApplyConfig replaces the active filtering configuration while preserving the
+// runtime dependencies and initialized engines of d.  The caller must not use c
+// after calling ApplyConfig.
+func (d *DNSFilter) ApplyConfig(ctx context.Context, c *Config) (err error) {
+	d.confMu.Lock()
+	defer d.confMu.Unlock()
+
+	oldConf := d.conf
+	c.ConfModifier = oldConf.ConfModifier
+	c.HTTPReg = oldConf.HTTPReg
+	c.HTTPClient = oldConf.HTTPClient
+	c.ApplyClientFiltering = oldConf.ApplyClientFiltering
+	c.EtcHosts = oldConf.EtcHosts
+	c.Logger = oldConf.Logger
+	c.DataDir = oldConf.DataDir
+	c.SafeFSPatterns = oldConf.SafeFSPatterns
+	c.SafeSearch = oldConf.SafeSearch
+	c.SafeBrowsingChecker = oldConf.SafeBrowsingChecker
+	c.ParentalControlChecker = oldConf.ParentalControlChecker
+	c.filtersMu = oldConf.filtersMu
+
+	if c.BlockedServices != nil {
+		c.BlockedServices.FilterUnknownIDs(ctx, d.logger)
+		err = c.BlockedServices.Validate()
+		if err != nil {
+			return fmt.Errorf("validating blocked services: %w", err)
+		}
+	}
+
+	oldConf = d.conf
+	d.conf = c
+
+	err = d.prepareRewrites(ctx)
+	if err != nil {
+		d.conf = oldConf
+
+		return fmt.Errorf("preparing rewrites: %w", err)
+	}
+
+	if c.SafeSearch != nil {
+		err = c.SafeSearch.Update(ctx, &c.SafeSearchConf)
+		if err != nil {
+			d.conf = oldConf
+
+			return fmt.Errorf("updating safe search: %w", err)
+		}
+	}
+
+	return nil
+}
+
 // setFilters sets new filters, synchronously or asynchronously.  When filters
 // are set asynchronously, the old filters continue working until the new
 // filters are ready.

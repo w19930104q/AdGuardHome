@@ -144,6 +144,44 @@ func (l *queryLog) WriteDiskConfig(dc *configmgr.QueryLogConfig, dnsConf *config
 	dnsConf.AnonymizeClientIP = c.AnonymizeClientIP
 }
 
+// ApplyConfig applies the on-disk query log configuration without recreating
+// its log files.
+func (l *queryLog) ApplyConfig(ctx context.Context, dc *configmgr.QueryLogConfig) (err error) {
+	engine, err := aghnet.NewIgnoreEngine(dc.Ignored, dc.IgnoredEnabled)
+	if err != nil {
+		return fmt.Errorf("query log ignored list: %w", err)
+	}
+
+	rotationInterval := time.Duration(dc.Interval)
+	err = validateIvl(rotationInterval)
+	if err != nil {
+		return fmt.Errorf("unsupported query log interval: %w", err)
+	}
+
+	l.confMu.Lock()
+	defer l.confMu.Unlock()
+
+	updated := *l.conf
+	updated.Ignored = engine
+	updated.RotationIvl = rotationInterval
+	updated.Enabled = dc.Enabled
+	updated.FileEnabled = dc.FileEnabled
+	updated.MemSize = dc.MemSize
+	updated.AnonymizeClientIP = dc.AnonymizeClientIP
+
+	if l.anonymizer != nil {
+		if dc.AnonymizeClientIP {
+			l.anonymizer.Store(AnonymizeIP)
+		} else {
+			l.anonymizer.Store(nil)
+		}
+	}
+
+	l.conf = &updated
+
+	return nil
+}
+
 // Clear memory buffer and remove log files
 func (l *queryLog) clear(ctx context.Context) {
 	l.fileFlushLock.Lock()

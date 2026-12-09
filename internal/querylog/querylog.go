@@ -1,6 +1,7 @@
 package querylog
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net"
@@ -30,6 +31,9 @@ type QueryLog interface {
 	// WriteDiskConfig writes the query log configuration to the given confs, dc
 	// and dnsConf must not be nil.
 	WriteDiskConfig(dc *configmgr.QueryLogConfig, dnsConf *configmgr.DNSConfig)
+
+	// ApplyConfig applies the on-disk query log configuration.
+	ApplyConfig(ctx context.Context, dc *configmgr.QueryLogConfig) (err error)
 
 	// ShouldLog returns true if request for the host should be logged.
 	ShouldLog(host string, qType, qClass uint16, ids []string) bool

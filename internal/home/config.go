@@ -21,6 +21,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/dnsforward"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering/rulelist"
+	"github.com/AdguardTeam/AdGuardHome/internal/home/confighistory"
 	"github.com/AdguardTeam/AdGuardHome/internal/schedule"
 	"github.com/AdguardTeam/dnsproxy/proxy"
 	"github.com/AdguardTeam/golibs/errors"
@@ -88,6 +89,10 @@ type configuration struct {
 	// Theme is a UI theme for current user.
 	Theme Theme `yaml:"theme"`
 
+	// ConfigHistory controls retention of snapshots created by backend
+	// configuration saves.
+	ConfigHistory configHistorySettings `yaml:"config_history"`
+
 	// TODO(a.garipov): Make DNS and the fields below pointers and validate
 	// and/or reset on explicit nulling.
 
@@ -139,6 +144,18 @@ type configuration struct {
 	// NOTE: It's only exists for testing purposes and should not be used in
 	// release.
 	UnsafeUseCustomUpdateIndexURL bool `yaml:"unsafe_use_custom_update_index_url,omitempty"`
+}
+
+// configHistorySettings contains on-disk configuration history retention
+// settings.
+type configHistorySettings struct {
+	// RetentionDays is the maximum age, in days, of a stored configuration
+	// snapshot.  Zero means the default retention of 30 days.
+	RetentionDays uint `yaml:"retention_days"`
+
+	// MaxEntries is the maximum number of stored configuration snapshots.
+	// Zero means the default limit of 100 snapshots.
+	MaxEntries uint `yaml:"max_entries"`
 }
 
 // tlsConfigSettings is the TLS configuration for DNS-over-TLS, DNS-over-QUIC,
@@ -303,6 +320,10 @@ var config = &configuration{
 		Enabled:        true,
 		IgnoredEnabled: false,
 	},
+	ConfigHistory: configHistorySettings{
+		RetentionDays: 30,
+		MaxEntries:    100,
+	},
 	// NOTE: Keep these parameters in sync with the one put into
 	// client/src/helpers/filters/filters.ts by scripts/vetted-filters.
 	//
@@ -382,6 +403,10 @@ var config = &configuration{
 	SchemaVersion: configmigrate.LastSchemaVersion,
 	Theme:         ThemeAuto,
 }
+
+// configHistoryStore persists snapshots of configurations saved through the
+// backend.
+var configHistoryStore *confighistory.History
 
 // configFilePath returns the absolute, symlink-resolved path to the current
 // configuration file.  l must not be nil.
@@ -485,7 +510,9 @@ func parseConfig(
 		return err
 	}
 
-	err = validateConfig(ctx, l, config.fileData)
+	applyConfigHistoryDefaults(&config.ConfigHistory)
+
+	err = validateConfig(ctx, l, config, config.fileData)
 	if err != nil {
 		return err
 	}
@@ -496,6 +523,46 @@ func parseConfig(
 
 	// Do not wrap the error because it's informative enough as is.
 	return validateTLSCipherIDs(config.TLS.OverrideTLSCiphers)
+}
+
+// applyConfigHistoryDefaults fills unset configuration history retention
+// settings with their default values.
+func applyConfigHistoryDefaults(c *configHistorySettings) {
+	if c.RetentionDays == 0 {
+		c.RetentionDays = 30
+	}
+
+	if c.MaxEntries == 0 {
+		c.MaxEntries = 100
+	}
+}
+
+// replaceConfigPreservingLock replaces all configuration values while keeping
+// the destination mutex instance.  dst must already be locked.
+func replaceConfigPreservingLock(dst, src *configuration) {
+	dst.HTTPConfig = src.HTTPConfig
+	dst.Users = src.Users
+	dst.AuthAttempts = src.AuthAttempts
+	dst.AuthBlockMin = src.AuthBlockMin
+	dst.ProxyURL = src.ProxyURL
+	dst.Language = src.Language
+	dst.Theme = src.Theme
+	dst.DNS = src.DNS
+	dst.TLS = src.TLS
+	dst.QueryLog = src.QueryLog
+	dst.Stats = src.Stats
+	dst.Filters = src.Filters
+	dst.WhitelistFilters = src.WhitelistFilters
+	dst.UserRules = src.UserRules
+	dst.DHCP = src.DHCP
+	dst.Filtering = src.Filtering
+	dst.Clients = src.Clients
+	dst.Log = src.Log
+	dst.OSConfig = src.OSConfig
+	dst.SchemaVersion = src.SchemaVersion
+	dst.ConfigHistory = src.ConfigHistory
+	dst.UnsafeUseCustomUpdateIndexURL = src.UnsafeUseCustomUpdateIndexURL
+	dst.fileData = nil
 }
 
 // logIPHint logs an informational message when the config contains an unquoted
@@ -550,54 +617,59 @@ func hasNilValue(m map[string]any) (ok bool) {
 
 // validateConfig returns error if the configuration is invalid.  l must not be
 // nil.
-func validateConfig(ctx context.Context, l *slog.Logger, fileData []byte) (err error) {
-	err = validateBindHosts(ctx, l, config, fileData)
+func validateConfig(
+	ctx context.Context,
+	l *slog.Logger,
+	conf *configuration,
+	fileData []byte,
+) (err error) {
+	err = validateBindHosts(ctx, l, conf, fileData)
 	if err != nil {
 		// Don't wrap the error since it's informative enough as is.
 		return err
 	}
 
-	err = validateConfigPorts(config)
+	err = validateConfigPorts(conf)
 	if err != nil {
 		// Don't wrap the error since it's informative enough as is.
 		return err
 	}
 
-	if !filtering.ValidateUpdateIvl(config.Filtering.FiltersUpdateIntervalHours) {
-		config.Filtering.FiltersUpdateIntervalHours = 24
+	if !filtering.ValidateUpdateIvl(conf.Filtering.FiltersUpdateIntervalHours) {
+		conf.Filtering.FiltersUpdateIntervalHours = 24
 	}
 
 	var errs []error
-	errs = validate.Append(errs, "dhcp", config.DHCP)
-	errs = validate.Append(errs, "http", &config.HTTPConfig)
-	errs = validate.Append(errs, "clients", config.Clients)
+	errs = validate.Append(errs, "dhcp", conf.DHCP)
+	errs = validate.Append(errs, "http", &conf.HTTPConfig)
+	errs = validate.Append(errs, "clients", conf.Clients)
 
 	if len(errs) > 0 {
 		return errors.Join(errs...)
 	}
 
-	if config.TLS.Enabled && config.TLS.PortHTTPS != 0 && len(config.HTTPConfig.DoH.Routes) == 0 {
+	if conf.TLS.Enabled && conf.TLS.PortHTTPS != 0 && len(conf.HTTPConfig.DoH.Routes) == 0 {
 		l.WarnContext(ctx, "no dns-over-https routes configured; dns-over-https is not served")
 	}
 
-	if len(config.Users) == 0 {
+	if len(conf.Users) == 0 {
 		l.WarnContext(ctx, "no users in the configuration file; authentication is disabled")
 	}
 
-	validateLanguage(ctx, l)
+	validateLanguageConf(ctx, l, conf)
 
 	return nil
 }
 
-// validateLanguage validates the specified language and clears it with a
-// warning if it is unsupported.  l must not be nil.
-func validateLanguage(ctx context.Context, l *slog.Logger) {
-	if config.Language != "" && !allowedLanguages.Has(config.Language) {
-		l.WarnContext(ctx, "unsupported language", "lang", config.Language)
+// validateLanguageConf validates the specified language and clears it with a
+// warning if it is unsupported.  l and conf must not be nil.
+func validateLanguageConf(ctx context.Context, l *slog.Logger, conf *configuration) {
+	if conf.Language != "" && !allowedLanguages.Has(conf.Language) {
+		l.WarnContext(ctx, "unsupported language", "lang", conf.Language)
 
 		// Clear the language so the frontend can use the client's browser
 		// language.
-		config.Language = ""
+		conf.Language = ""
 	}
 }
 
@@ -680,33 +752,82 @@ func (c *configuration) write(
 	workDir string,
 	confPath string,
 ) (err error) {
+	return c.writeWithHistory(
+		ctx,
+		l,
+		extTLSConf,
+		auth,
+		workDir,
+		confPath,
+		true,
+		confighistory.OperationSave,
+	)
+}
+
+// writeConfigFile saves the configuration without creating a history snapshot.
+// It is used for internal maintenance writes that are not caused by a backend
+// configuration change.
+func (c *configuration) writeConfigFile(
+	ctx context.Context,
+	l *slog.Logger,
+	extTLSConf *aghtls.ExtendedTLSConfig,
+	auth *auth,
+	workDir string,
+	confPath string,
+) (err error) {
+	return c.writeWithHistory(
+		ctx,
+		l,
+		extTLSConf,
+		auth,
+		workDir,
+		confPath,
+		true,
+		"",
+	)
+}
+
+// writeWithHistory saves the configuration and records a complete history
+// snapshot.  It must not be called with c.Lock held.
+func (c *configuration) writeWithHistory(
+	ctx context.Context,
+	l *slog.Logger,
+	extTLSConf *aghtls.ExtendedTLSConfig,
+	auth *auth,
+	workDir string,
+	confPath string,
+	includeRuntimeState bool,
+	op confighistory.Operation,
+) (err error) {
+	recordHistory := op != ""
+
 	c.Lock()
 	defer c.Unlock()
 
-	if auth != nil {
+	if includeRuntimeState && auth != nil {
 		config.Users = auth.usersList(ctx)
 	}
 
-	if extTLSConf != nil {
+	if includeRuntimeState && extTLSConf != nil {
 		config.TLS = confToTLSSettings(extTLSConf)
 	}
 
-	if globalContext.stats != nil {
+	if includeRuntimeState && globalContext.stats != nil {
 		globalContext.stats.WriteDiskConfig(&config.Stats)
 	}
 
-	if globalContext.queryLog != nil {
+	if includeRuntimeState && globalContext.queryLog != nil {
 		globalContext.queryLog.WriteDiskConfig(&config.QueryLog, &config.DNS)
 	}
 
-	if globalContext.filters != nil {
+	if includeRuntimeState && globalContext.filters != nil {
 		globalContext.filters.WriteDiskConfig(config.Filtering)
 		config.Filters = config.Filtering.Filters
 		config.WhitelistFilters = config.Filtering.WhitelistFilters
 		config.UserRules = config.Filtering.UserRules
 	}
 
-	if s := globalContext.dnsServer; s != nil {
+	if s := globalContext.dnsServer; includeRuntimeState && s != nil {
 		s.WriteDiskConfig(&config.DNS)
 
 		addrProcConf := s.AddrProcConfig()
@@ -714,11 +835,13 @@ func (c *configuration) write(
 		config.Clients.Sources.WHOIS = addrProcConf.UseWHOIS
 	}
 
-	if globalContext.dhcpServer != nil {
+	if includeRuntimeState && globalContext.dhcpServer != nil {
 		globalContext.dhcpServer.WriteDiskConfig(config.DHCP)
 	}
 
-	globalContext.clients.WriteDiskConfig(config.Clients)
+	if includeRuntimeState {
+		globalContext.clients.WriteDiskConfig(config.Clients)
+	}
 
 	confPath = configFilePath(ctx, l, workDir, confPath)
 	l.DebugContext(ctx, "writing config file", "path", confPath)
@@ -732,9 +855,22 @@ func (c *configuration) write(
 		return fmt.Errorf("generating config file: %w", err)
 	}
 
-	err = maybe.WriteFile(confPath, buf.Bytes(), aghos.DefaultPermFile)
+	confData := buf.Bytes()
+	err = maybe.WriteFile(confPath, confData, aghos.DefaultPermFile)
 	if err != nil {
 		return fmt.Errorf("writing config file: %w", err)
+	}
+
+	if recordHistory && configHistoryStore != nil {
+		configHistoryStore.SetRetention(
+			timeutil.Day*time.Duration(c.ConfigHistory.RetentionDays),
+			int(c.ConfigHistory.MaxEntries),
+		)
+
+		_, err = configHistoryStore.Save(ctx, confData, op)
+		if err != nil {
+			return fmt.Errorf("recording config history: %w", err)
+		}
 	}
 
 	return nil

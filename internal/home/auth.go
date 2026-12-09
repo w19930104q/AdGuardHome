@@ -181,6 +181,35 @@ func (a *auth) usersList(ctx context.Context) (webUsers []webUser) {
 	return webUsers
 }
 
+// replaceUsers replaces the in-memory user database used for authentication.
+// Existing sessions continue to work if their users still exist in the new
+// database.
+func (a *auth) replaceUsers(ctx context.Context, users []webUser) (err error) {
+	userDB := aghuser.NewDefaultDB()
+	for i, u := range users {
+		err = userDB.Create(ctx, u.toUser())
+		if err != nil {
+			return fmt.Errorf("users: at index %d: %w", i, err)
+		}
+	}
+
+	if sessions, ok := a.sessions.(*aghuser.DefaultSessionStorage); ok {
+		sessions.SetUserDB(userDB)
+	}
+
+	a.users = userDB
+	a.isUserless = len(users) == 0
+
+	return nil
+}
+
+// replaceSessionTTL updates the default TTL assigned to new sessions.
+func (a *auth) replaceSessionTTL(ttl time.Duration) {
+	if sessions, ok := a.sessions.(*aghuser.DefaultSessionStorage); ok {
+		sessions.SetSessionTTL(ttl)
+	}
+}
+
 // addUser adds a new user with the given password.  u must not be nil.
 func (a *auth) addUser(ctx context.Context, u *webUser, password string) (err error) {
 	if len(password) == 0 {

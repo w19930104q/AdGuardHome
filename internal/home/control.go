@@ -190,6 +190,8 @@ func (web *webAPI) registerControlHandlers() {
 	web.httpReg.Register(http.MethodPost, "/control/update", web.handleUpdate)
 
 	web.httpReg.Register(http.MethodGet, "/control/status", web.handleStatus)
+	web.httpReg.Register(http.MethodGet, "/control/config_history", web.handleGetConfigHistory)
+	web.httpReg.Register(http.MethodPost, "/control/config_history/rollback", web.handleRollbackConfig)
 	web.httpReg.Register(http.MethodGet, "/control/profile", web.handleGetProfile)
 	web.httpReg.Register(http.MethodPut, "/control/profile/update", web.handlePutProfile)
 

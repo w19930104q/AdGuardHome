@@ -131,6 +131,22 @@ func NewDefaultSessionStorage(
 	return ds, nil
 }
 
+// SetUserDB replaces the user database used by the session storage.
+func (ds *DefaultSessionStorage) SetUserDB(db DB) {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+
+	ds.userDB = db
+}
+
+// SetSessionTTL replaces the default time-to-live used for new sessions.
+func (ds *DefaultSessionStorage) SetSessionTTL(ttl time.Duration) {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+
+	ds.sessionTTL = ttl
+}
+
 // newBBoltLogger returns a new [*bbolt.DefaultLogger] that logs messages using
 // the given [slog.Logger].  l must not be nil.
 func newBBoltLogger(ctx context.Context, l *slog.Logger) (bl *bbolt.DefaultLogger) {
