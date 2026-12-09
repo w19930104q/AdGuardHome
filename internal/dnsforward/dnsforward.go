@@ -377,6 +377,28 @@ func (s *Server) AddrProcConfig() (c *client.DefaultAddrProcConfig) {
 	}
 }
 
+// UpstreamAddresses returns the addresses of the configured general upstream
+// DNS servers.  It falls back to the raw configuration list before the
+// upstream configuration is parsed.
+func (s *Server) UpstreamAddresses() []string {
+	s.serverLock.RLock()
+	defer s.serverLock.RUnlock()
+
+	if s.conf.UpstreamConfig != nil {
+		addresses := make([]string, 0, len(s.conf.UpstreamConfig.Upstreams))
+		for _, u := range s.conf.UpstreamConfig.Upstreams {
+			if u != nil {
+				addresses = append(addresses, u.Address())
+			}
+		}
+		if len(addresses) > 0 {
+			return addresses
+		}
+	}
+
+	return slices.Clone(s.conf.UpstreamDNS)
+}
+
 // Resolve gets IP addresses by host name from an upstream server.  No
 // request/response filtering is performed.  Query log and Stats are not
 // updated.  This method may be called before [Server.Start].

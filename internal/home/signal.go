@@ -44,6 +44,9 @@ type signalHandler struct {
 	// web is the web API server.
 	web service.Shutdowner
 
+	// alerts is the webhook alert manager.
+	alerts alertManagerShutdowner
+
 	// signals receives incoming signals.
 	signals <-chan os.Signal
 
@@ -64,6 +67,12 @@ func newSignalHandler(
 		signals: signals,
 		cleanup: cleanup,
 	}
+}
+
+// alertManagerShutdowner is the subset of [alerts.Manager] used by the
+// signal handler.
+type alertManagerShutdowner interface {
+	Close() error
 }
 
 // addHostsContainer stores the hosts container and its watcher.
@@ -97,6 +106,14 @@ func (h *signalHandler) addWeb(w *webAPI) {
 	defer h.mu.Unlock()
 
 	h.web = w
+}
+
+// addAlerts stores the alert manager for shutdown.
+func (h *signalHandler) addAlerts(a alertManagerShutdowner) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.alerts = a
 }
 
 // handle processes incoming signals.  It blocks until a signal is received.  It
@@ -146,6 +163,12 @@ func (h *signalHandler) shutdown(ctx context.Context) {
 		err := h.web.Shutdown(ctx)
 		if err != nil {
 			h.logger.ErrorContext(ctx, "shutting down web", slogutil.KeyError, err)
+		}
+	}
+
+	if h.alerts != nil {
+		if err := h.alerts.Close(); err != nil {
+			h.logger.ErrorContext(ctx, "shutting down alerts", slogutil.KeyError, err)
 		}
 	}
 

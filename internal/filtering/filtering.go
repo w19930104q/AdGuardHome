@@ -117,6 +117,9 @@ type Config struct {
 	// HTTPClient is the client to use for updating the remote filters.
 	HTTPClient *http.Client `yaml:"-"`
 
+	// UpdateReporter receives filter-update success and failure reports.
+	UpdateReporter FilterUpdateReporter `yaml:"-"`
+
 	// filtersMu protects filter lists.
 	filtersMu *sync.RWMutex
 
@@ -1104,7 +1107,7 @@ func (d *DNSFilter) updatesLoop(ctx context.Context) {
 				continue
 			}
 		case <-t.C:
-			ivl = d.periodicallyRefreshFilters(ivl)
+			ivl = d.periodicallyRefreshFilters(ctx, ivl)
 			t.Reset(ivl)
 		case <-d.done:
 			t.Stop()
@@ -1116,7 +1119,7 @@ func (d *DNSFilter) updatesLoop(ctx context.Context) {
 
 // periodicallyRefreshFilters checks for filters updates and returns time
 // interval for the next update.
-func (d *DNSFilter) periodicallyRefreshFilters(ivl time.Duration) (nextIvl time.Duration) {
+func (d *DNSFilter) periodicallyRefreshFilters(ctx context.Context, ivl time.Duration) (nextIvl time.Duration) {
 	const maxInterval = time.Hour
 
 	if d.conf.FiltersUpdateIntervalHours == 0 {
@@ -1124,7 +1127,7 @@ func (d *DNSFilter) periodicallyRefreshFilters(ivl time.Duration) (nextIvl time.
 	}
 
 	isNetErr, ok := false, false
-	_, isNetErr, ok = d.tryRefreshFilters(true, true, false)
+	_, isNetErr, ok = d.tryRefreshFilters(ctx, true, true, false)
 
 	if ok && !isNetErr {
 		ivl = maxInterval

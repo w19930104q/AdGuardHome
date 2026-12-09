@@ -22,6 +22,7 @@ import { SettingRow } from 'panel/common/ui/SettingRow';
 import { StatsConfig } from './StatsConfig';
 import { LogsConfig } from './LogsConfig';
 import { FiltersConfig } from './FiltersConfig';
+import { AlertSettings } from './AlertSettings';
 import { SafeSearchModal } from './SafeSearchModal';
 import { IgnoredDomainsModal } from './IgnoredDomainsModal';
 import {
@@ -416,6 +417,8 @@ export const Settings = () => {
                                     />
                                 </Show>
                             </div>
+
+                            <AlertSettings />
                         </>
                     }
                 >

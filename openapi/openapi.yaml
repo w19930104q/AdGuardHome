@@ -16,6 +16,8 @@
 - 'basicAuth': []
 
 'tags':
+- 'name': 'alerts'
+  'description': 'Webhook alerts for operational events'
 - 'name': 'blocked_services'
   'description': 'Blocked services controls'
 - 'name': 'clients'
@@ -1271,6 +1273,70 @@
       - 'mobileconfig'
       - 'global'
 
+  '/alerts/config':
+    'get':
+      'tags':
+      - 'alerts'
+      'operationId': 'getAlertsConfig'
+      'summary': 'Get webhook alert configuration'
+      'responses':
+        '200':
+          'description': 'OK.'
+          'content':
+            'application/json':
+              'schema':
+                '$ref': '#/components/schemas/AlertConfig'
+  '/alerts/config/update':
+    'put':
+      'tags':
+      - 'alerts'
+      'operationId': 'putAlertsConfig'
+      'summary': 'Update webhook alert configuration'
+      'requestBody':
+        'required': true
+        'content':
+          'application/json':
+            'schema':
+              '$ref': '#/components/schemas/AlertConfig'
+      'responses':
+        '200':
+          'description': 'Updated configuration.'
+          'content':
+            'application/json':
+              'schema':
+                '$ref': '#/components/schemas/AlertConfig'
+        '400':
+          'description': 'Invalid alert configuration.'
+          'content':
+            'application/json':
+              'schema':
+                '$ref': '#/components/schemas/Error'
+        '503':
+          'description': 'Alert manager is not initialized.'
+          'content':
+            'application/json':
+              'schema':
+                '$ref': '#/components/schemas/Error'
+  '/alerts/events':
+    'get':
+      'tags':
+      - 'alerts'
+      'operationId': 'getAlertsEvents'
+      'summary': 'Get persisted alert events and delivery records'
+      'responses':
+        '200':
+          'description': 'OK.'
+          'content':
+            'application/json':
+              'schema':
+                '$ref': '#/components/schemas/AlertEventsResponse'
+        '503':
+          'description': 'Alert manager is not initialized.'
+          'content':
+            'application/json':
+              'schema':
+                '$ref': '#/components/schemas/Error'
+
 'components':
   'requestBodies':
     'TlsConfig':
@@ -1305,6 +1371,210 @@
             '$ref': '#/components/schemas/RewriteUpdate'
       'required': true
   'schemas':
+    'AlertToggleConfig':
+      'type': 'object'
+      'properties':
+        'enabled':
+          'type': 'boolean'
+    'AlertUpstreamHealthConfig':
+      'type': 'object'
+      'properties':
+        'enabled':
+          'type': 'boolean'
+        'check_interval_seconds':
+          'type': 'integer'
+          'minimum': 10
+          'maximum': 3600
+        'failure_threshold':
+          'type': 'integer'
+          'minimum': 1
+          'maximum': 20
+        'timeout_seconds':
+          'type': 'integer'
+          'minimum': 1
+          'maximum': 30
+    'AlertDiskConfig':
+      'type': 'object'
+      'properties':
+        'enabled':
+          'type': 'boolean'
+        'path':
+          'type': 'string'
+          'description': 'Filesystem path to monitor. Empty means the working directory.'
+        'min_free_space':
+          'type': 'string'
+          'description': 'Human-readable threshold, for example 1GB.'
+          'example': '1GB'
+        'min_free_space_bytes':
+          'type': 'integer'
+          'format': 'int64'
+          'minimum': 1
+        'check_interval_seconds':
+          'type': 'integer'
+          'minimum': 10
+          'maximum': 3600
+    'AlertConfig':
+      'type': 'object'
+      'properties':
+        'enabled':
+          'type': 'boolean'
+        'webhook_urls':
+          'type': 'array'
+          'items':
+            'type': 'string'
+            'format': 'uri'
+          'description': 'HTTP or HTTPS webhook destinations.'
+        'timeout_seconds':
+          'type': 'integer'
+          'minimum': 1
+          'maximum': 60
+        'rate_limit_interval_seconds':
+          'type': 'integer'
+          'readOnly': true
+          'description': 'Repeated firing notifications for one event type are limited to this interval.'
+          'example': 300
+        'max_attempts':
+          'type': 'integer'
+          'minimum': 1
+          'maximum': 10
+        'retry_initial_interval_seconds':
+          'type': 'integer'
+          'minimum': 0
+        'retry_max_interval_seconds':
+          'type': 'integer'
+          'minimum': 1
+        'filter_update':
+          '$ref': '#/components/schemas/AlertToggleConfig'
+        'upstream_health':
+          '$ref': '#/components/schemas/AlertUpstreamHealthConfig'
+        'disk':
+          '$ref': '#/components/schemas/AlertDiskConfig'
+    'AlertEvent':
+      'type': 'object'
+      'properties':
+        'id':
+          'type': 'string'
+        'key':
+          'type': 'string'
+        'type':
+          'type': 'string'
+          'enum':
+          - 'filter_update_failed'
+          - 'upstream_health_check_failed'
+          - 'disk_space_low'
+        'status':
+          'type': 'string'
+          'enum':
+          - 'active'
+          - 'recovered'
+        'first_seen':
+          'type': 'string'
+          'format': 'date-time'
+        'last_seen':
+          'type': 'string'
+          'format': 'date-time'
+        'recovered_at':
+          'type': 'string'
+          'format': 'date-time'
+          'nullable': true
+        'count':
+          'type': 'integer'
+        'last_alert_at':
+          'type': 'string'
+          'format': 'date-time'
+        'context':
+          'type': 'object'
+          'additionalProperties': true
+        'last_error':
+          'type': 'string'
+    'AlertNotification':
+      'type': 'object'
+      'properties':
+        'id':
+          'type': 'string'
+        'event_key':
+          'type': 'string'
+        'event_type':
+          'type': 'string'
+        'phase':
+          'type': 'string'
+          'enum':
+          - 'firing'
+          - 'recovery'
+        'target_url':
+          'type': 'string'
+          'description': 'Configured destination for this delivery record.'
+        'target_host':
+          'type': 'string'
+        'payload':
+          'type': 'object'
+          'additionalProperties': true
+        'status':
+          'type': 'string'
+          'enum':
+          - 'queued'
+          - 'sending'
+          - 'succeeded'
+          - 'failed'
+        'attempts':
+          'type': 'integer'
+        'max_attempts':
+          'type': 'integer'
+        'next_attempt_at':
+          'type': 'string'
+          'format': 'date-time'
+        'last_error':
+          'type': 'string'
+        'created_at':
+          'type': 'string'
+          'format': 'date-time'
+        'updated_at':
+          'type': 'string'
+          'format': 'date-time'
+        'delivered_at':
+          'type': 'string'
+          'format': 'date-time'
+          'nullable': true
+    'AlertDeliveryRecord':
+      'type': 'object'
+      'properties':
+        'time':
+          'type': 'string'
+          'format': 'date-time'
+        'notification_id':
+          'type': 'string'
+        'event_type':
+          'type': 'string'
+        'phase':
+          'type': 'string'
+        'target_host':
+          'type': 'string'
+        'attempt':
+          'type': 'integer'
+        'event':
+          'type': 'string'
+          'enum':
+          - 'queued'
+          - 'delivered'
+          - 'attempt_failed'
+          - 'permanently_failed'
+        'error':
+          'type': 'string'
+    'AlertEventsResponse':
+      'type': 'object'
+      'properties':
+        'events':
+          'type': 'array'
+          'items':
+            '$ref': '#/components/schemas/AlertEvent'
+        'notifications':
+          'type': 'array'
+          'items':
+            '$ref': '#/components/schemas/AlertNotification'
+        'delivery_records':
+          'type': 'array'
+          'items':
+            '$ref': '#/components/schemas/AlertDeliveryRecord'
     'SafeBrowsingConfig':
       'type': 'object'
       'required':

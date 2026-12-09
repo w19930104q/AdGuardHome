@@ -192,6 +192,9 @@ func (web *webAPI) registerControlHandlers() {
 	web.httpReg.Register(http.MethodGet, "/control/status", web.handleStatus)
 	web.httpReg.Register(http.MethodGet, "/control/profile", web.handleGetProfile)
 	web.httpReg.Register(http.MethodPut, "/control/profile/update", web.handlePutProfile)
+	web.httpReg.Register(http.MethodGet, "/control/alerts/config", web.handleAlertsConfigGet)
+	web.httpReg.Register(http.MethodPut, "/control/alerts/config/update", web.handleAlertsConfigPut)
+	web.httpReg.Register(http.MethodGet, "/control/alerts/events", web.handleAlertsEventsGet)
 
 	mobileConfHandler := newMobileConfigHandler(&mobileConfigHandlerConfig{
 		logger: web.baseLogger,

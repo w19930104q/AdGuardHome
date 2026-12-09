@@ -15,6 +15,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/aghalg"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghos"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
+	"github.com/AdguardTeam/AdGuardHome/internal/alerts"
 	"github.com/AdguardTeam/AdGuardHome/internal/configmgr"
 	"github.com/AdguardTeam/AdGuardHome/internal/configmigrate"
 	"github.com/AdguardTeam/AdGuardHome/internal/dhcpd"
@@ -127,6 +128,9 @@ type configuration struct {
 	Log *configmgr.LogConfig `yaml:"log"`
 
 	OSConfig *osConfig `yaml:"os"`
+
+	// Alerts contains webhook notification and monitoring thresholds.
+	Alerts *alerts.Config `yaml:"alerts"`
 
 	sync.RWMutex `yaml:"-"`
 
@@ -379,6 +383,7 @@ var config = &configuration{
 		},
 	},
 	OSConfig:      &osConfig{},
+	Alerts:        alerts.DefaultConfig(),
 	SchemaVersion: configmigrate.LastSchemaVersion,
 	Theme:         ThemeAuto,
 }
@@ -485,6 +490,8 @@ func parseConfig(
 		return err
 	}
 
+	config.Alerts = alerts.NormalizeConfig(config.Alerts)
+
 	err = validateConfig(ctx, l, config.fileData)
 	if err != nil {
 		return err
@@ -561,6 +568,10 @@ func validateConfig(ctx context.Context, l *slog.Logger, fileData []byte) (err e
 	if err != nil {
 		// Don't wrap the error since it's informative enough as is.
 		return err
+	}
+
+	if err = config.Alerts.Validate(); err != nil {
+		return fmt.Errorf("validating alerts configuration: %w", err)
 	}
 
 	if !filtering.ValidateUpdateIvl(config.Filtering.FiltersUpdateIntervalHours) {

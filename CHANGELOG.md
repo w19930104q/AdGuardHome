@@ -29,6 +29,10 @@ See also the [v1.0.3 GitHub milestone][ms-v1.0.3].
 NOTE: Add new changes BELOW THIS COMMENT.
 -->
 
+### Added
+
+- Webhook alerts for filter update failures, consecutive upstream DNS health-check failures, and low disk space, with recovery notifications, five-minute firing deduplication, persistent retry records, and configurable thresholds.
+
 ### Fixed
 
 - DHCP static lease hostnames with multiple labels or uppercase letters being rejected by the new web interface, and a case-only hostname change being reported as a duplicate ([#8786]).

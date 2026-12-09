@@ -26,6 +26,7 @@ import (
 	"github.com/AdguardTeam/AdGuardHome/internal/aghos"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghslog"
 	"github.com/AdguardTeam/AdGuardHome/internal/aghtls"
+	"github.com/AdguardTeam/AdGuardHome/internal/alerts"
 	"github.com/AdguardTeam/AdGuardHome/internal/arpdb"
 	"github.com/AdguardTeam/AdGuardHome/internal/configmgr"
 	"github.com/AdguardTeam/AdGuardHome/internal/dhcpd"
@@ -60,6 +61,8 @@ type homeContext struct {
 	dhcpServer dhcpd.Interface    // DHCP module
 
 	filters *filtering.DNSFilter // DNS filtering module
+
+	alerts *alerts.Manager // operational alerting and webhook delivery
 
 	controlLock sync.Mutex
 }
@@ -866,6 +869,27 @@ func run(
 		baseLogger,
 		errors.Annotate(err, "creating dns data dir at %q: %w", dataDirPath),
 	)
+
+	alertMgr, err := alerts.NewManager(
+		baseLogger.With(slogutil.KeyPrefix, "alerts"),
+		config.Alerts,
+		workDir,
+	)
+	fatalOnError(ctx, baseLogger, errors.Annotate(err, "initializing alerts"))
+
+	globalContext.alerts = alertMgr
+	alertMgr.Start(ctx)
+	sigHdlr.addAlerts(alertMgr)
+
+	config.Filtering.UpdateReporter = newFilterUpdateAlertReporter(alertMgr)
+
+	alertProbe := newAlertUpstreamProbe(baseLogger.With(slogutil.KeyPrefix, "alert_upstream_probe"))
+	go alerts.NewDiskMonitor(alertMgr).Run(alertMgr.Context())
+	go alerts.NewUpstreamMonitor(
+		alertMgr,
+		currentAlertUpstreamAddresses,
+		alertProbe,
+	).Run(alertMgr.Context())
 
 	auth, err := initUsers(ctx, baseLogger, workDir, opts.glinetMode, glTokenFileRoot)
 	fatalOnError(ctx, baseLogger, err)

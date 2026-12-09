@@ -262,13 +262,21 @@ func deduplicateFilters(filters []FilterYAML) (deduplicated []FilterYAML) {
 //
 // TODO(e.burkov):  Get rid of the concurrency pattern which requires the
 // [sync.Mutex.TryLock].
-func (d *DNSFilter) tryRefreshFilters(block, allow, force bool) (updated int, isNetworkErr, ok bool) {
+func (d *DNSFilter) tryRefreshFilters(
+	ctx context.Context,
+	block, allow, force bool,
+) (updated int, isNetworkErr, ok bool) {
 	if ok = d.refreshLock.TryLock(); !ok {
 		return 0, false, false
 	}
 	defer d.refreshLock.Unlock()
 
-	updated, isNetworkErr = d.refreshFiltersIntl(block, allow, force)
+	var report FilterUpdateReport
+	updated, isNetworkErr, report = d.refreshFiltersIntl(ctx, block, allow, force)
+
+	if d.conf.UpdateReporter != nil && report.Attempted > 0 {
+		d.conf.UpdateReporter.ReportFilterUpdate(ctx, report)
+	}
 
 	return updated, isNetworkErr, ok
 }
@@ -312,15 +320,22 @@ func (d *DNSFilter) refreshFiltersArray(
 	ctx context.Context,
 	filters *[]FilterYAML,
 	force bool,
-) (updateCount int, updateFilters []FilterYAML, updateFlags []bool, isNetErr bool) {
+) (
+	updateCount int,
+	updateFilters []FilterYAML,
+	updateFlags []bool,
+	isNetErr bool,
+	failures []FilterUpdateError,
+) {
 	updateFilters = d.listsToUpdate(filters, force)
 	if len(updateFilters) == 0 {
-		return 0, nil, nil, false
+		return 0, nil, nil, false, nil
 	}
 
-	failNum, updateFlags := d.updateFilterList(ctx, updateFilters)
+	var failNum int
+	failNum, updateFlags, failures = d.updateFilterList(ctx, updateFilters)
 	if failNum == len(updateFilters) {
-		return 0, nil, nil, true
+		return 0, updateFilters, nil, true, failures
 	}
 
 	d.conf.filtersMu.Lock()
@@ -328,7 +343,7 @@ func (d *DNSFilter) refreshFiltersArray(
 
 	updateCount = d.syncUpdatedFilters(ctx, filters, updateFilters, updateFlags)
 
-	return updateCount, updateFilters, updateFlags, false
+	return updateCount, updateFilters, updateFlags, false, failures
 }
 
 // updateFilterList updates each filter in updateFilters and returns the number
@@ -337,18 +352,24 @@ func (d *DNSFilter) refreshFiltersArray(
 func (d *DNSFilter) updateFilterList(
 	ctx context.Context,
 	updateFilters []FilterYAML,
-) (failNum int, updateFlags []bool) {
+) (failNum int, updateFlags []bool, failures []FilterUpdateError) {
 	for i := range updateFilters {
 		uf := &updateFilters[i]
 		updated, err := d.update(uf)
 		updateFlags = append(updateFlags, updated)
 		if err != nil {
 			failNum++
+			failures = append(failures, FilterUpdateError{
+				ID:    int64(uf.ID),
+				Name:  uf.Name,
+				URL:   uf.URL,
+				Error: err.Error(),
+			})
 			d.logger.ErrorContext(ctx, "updating filter", "url", uf.URL, slogutil.KeyError, err)
 		}
 	}
 
-	return failNum, updateFlags
+	return failNum, updateFlags, failures
 }
 
 // syncUpdatedFilters syncs updated filters back to the original filters slice
@@ -407,14 +428,14 @@ func (d *DNSFilter) syncUpdatedFilters(
 //     that this method works only on Unix systems.  On Windows, don't pass
 //     files to filtering, pass the whole data.
 //
-// refreshFiltersIntl returns the number of updated filters.  It also returns
-// true if there was a network error and nothing could be updated.
+// refreshFiltersIntl returns the number of updated filters, whether all
+// attempted lists failed, and a report containing per-filter failures.
 //
 // TODO(a.garipov, e.burkov): What the hell?
-func (d *DNSFilter) refreshFiltersIntl(block, allow, force bool) (int, bool) {
-	ctx := context.TODO()
-
-	updNum := 0
+func (d *DNSFilter) refreshFiltersIntl(
+	ctx context.Context,
+	block, allow, force bool,
+) (updNum int, isNetErr bool, report FilterUpdateReport) {
 	d.logger.DebugContext(ctx, "starting update")
 	defer func() {
 		d.logger.DebugContext(ctx, "finished update", "updated", updNum)
@@ -422,13 +443,24 @@ func (d *DNSFilter) refreshFiltersIntl(block, allow, force bool) (int, bool) {
 
 	var lists []FilterYAML
 	var toUpd []bool
-	isNetErr := false
+	var failures []FilterUpdateError
 
 	if block {
-		updNum, lists, toUpd, isNetErr = d.refreshFiltersArray(ctx, &d.conf.Filters, force)
+		var blockFailures []FilterUpdateError
+		updNum, lists, toUpd, isNetErr, blockFailures = d.refreshFiltersArray(
+			ctx,
+			&d.conf.Filters,
+			force,
+		)
+		failures = append(failures, blockFailures...)
 	}
 	if allow {
-		updNumAl, listsAl, toUpdAl, isNetErrAl := d.refreshFiltersArray(
+		var allowFailures []FilterUpdateError
+		var isNetErrAl bool
+		var updNumAl int
+		var listsAl []FilterYAML
+		var toUpdAl []bool
+		updNumAl, listsAl, toUpdAl, isNetErrAl, allowFailures = d.refreshFiltersArray(
 			ctx,
 			&d.conf.WhitelistFilters,
 			force,
@@ -438,13 +470,19 @@ func (d *DNSFilter) refreshFiltersIntl(block, allow, force bool) (int, bool) {
 		lists = append(lists, listsAl...)
 		toUpd = append(toUpd, toUpdAl...)
 		isNetErr = isNetErr || isNetErrAl
+		failures = append(failures, allowFailures...)
 	}
+
+	report.Attempted = len(lists)
+	report.Updated = updNum
+	report.Failures = failures
+
 	if isNetErr {
-		return 0, true
+		return 0, true, report
 	}
 
 	if updNum == 0 {
-		return 0, false
+		return 0, false, report
 	}
 
 	d.EnableFilters(false)
@@ -455,7 +493,7 @@ func (d *DNSFilter) refreshFiltersIntl(block, allow, force bool) (int, bool) {
 		}
 	}
 
-	return updNum, false
+	return updNum, false, report
 }
 
 // removeOldFilterFile deletes the old filter file and logs any error at the

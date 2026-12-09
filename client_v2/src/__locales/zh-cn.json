@@ -930,5 +930,17 @@
   "yes_disable": "禁用",
   "yes_disallow": "是，禁止",
   "yes_remove": "是，移除",
-  "yes_reset": "重置"
+  "yes_reset": "重置",
+  "alerts_title": "告警通知",
+  "alerts_description": "当运行问题发生和恢复时发送 webhook 通知。",
+  "alerts_webhook_urls": "Webhook 地址，每行一个",
+  "alerts_webhook_hint": "每个地址都会收到 JSON POST。同一类型事件 5 分钟内最多发送一次重复告警；恢复通知不受此限制。",
+  "alerts_filter_update": "过滤器更新失败",
+  "alerts_filter_update_desc": "当一个或多个过滤器列表更新失败时通知。",
+  "alerts_upstream_health": "上游 DNS 健康检查失败",
+  "alerts_upstream_health_desc": "当配置的上游连续多次健康检查失败时通知。",
+  "alerts_disk_space": "磁盘空间不足",
+  "alerts_disk_space_desc": "当工作目录剩余空间低于阈值时通知。",
+  "alerts_upstream_threshold": "连续失败次数",
+  "alerts_disk_threshold": "最低剩余空间"
 }
